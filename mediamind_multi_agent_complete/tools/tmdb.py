@@ -21,7 +21,7 @@ class TMDBClient:
         try:
             response = requests.get(
                 f"{BASE_URL}/{endpoint.lstrip('/')}",
-                params=query, headers=headers, timeout=20
+                params=query, headers=headers, timeout=5
             )
             response.raise_for_status()
             return response.json()
