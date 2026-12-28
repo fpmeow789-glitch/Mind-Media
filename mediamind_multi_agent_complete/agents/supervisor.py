@@ -1,5 +1,6 @@
 """Supervisor: routes a user request to specialist agents and synthesizes results."""
 import os
+import time
 from datetime import date
 from google import genai
 from google.genai import types
@@ -9,6 +10,8 @@ from .web_research_agent import WebResearchAgent
 from .ratings_agent import RatingsAgent
 from .recommendation_agent import RecommendationAgent
 from .fact_checker_agent import FactCheckerAgent
+
+BACKUP_MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
 
 class SupervisorAgent:
     def __init__(self, model=None, client=None, region=None):
@@ -22,15 +25,32 @@ class SupervisorAgent:
         self.fact_checker_agent = FactCheckerAgent()
 
     def _generate(self, prompt, system_instruction):
-        response = self.client.models.generate_content(
-            model=self.model,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=system_instruction,
-                temperature=0.3
-            )
+        """Retry, then switch model, when Gemini is busy (503) or rate limited (429)."""
+        models = list(dict.fromkeys([self.model, *BACKUP_MODELS]))
+        last_error = None
+        for model in models:
+            for attempt in range(2):
+                try:
+                    response = self.client.models.generate_content(
+                        model=model,
+                        contents=prompt,
+                        config=types.GenerateContentConfig(
+                            system_instruction=system_instruction,
+                            temperature=0.3
+                        )
+                    )
+                    return response.text or "I couldn't generate a response. Please try again."
+                except Exception as error:
+                    code = getattr(error, "code", None)
+                    if code not in (429, 500, 503):
+                        raise
+                    last_error = error
+                    if code == 429:
+                        break  # this model's limit is used up, so try the next one
+                    time.sleep(2 * (attempt + 1))
+        raise RuntimeError(
+            f"Gemini is busy or your limit is reached. Try again later. Details: {last_error}"
         )
-        return response.text or "I couldn't generate a response. Please try again."
 
     def _find_title(self, query, history):
         """Pull out the movie, show or person name, because TMDB searches names."""
