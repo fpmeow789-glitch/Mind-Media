@@ -1,5 +1,6 @@
 """Supervisor: routes a user request to specialist agents and synthesizes results."""
 import os
+from datetime import date
 from google import genai
 from google.genai import types
 
@@ -31,6 +32,18 @@ class SupervisorAgent:
         )
         return response.text or "I couldn't generate a response. Please try again."
 
+    def _find_title(self, query, history):
+        """Pull out the movie, show or person name, because TMDB searches names."""
+        try:
+            name = self._generate(
+                f"Conversation:\n{history[-4:]}\n\nQuestion: {query}",
+                "Reply with only the movie title, TV show title or person name "
+                "the question is about. If there is none, reply NONE.",
+            ).strip()
+        except Exception:
+            return query
+        return "" if name.upper() == "NONE" else name
+
     def run(self, query, history=None):
         """Run relevant agents and return the synthesized response plus trace."""
         history = history or []
@@ -39,15 +52,15 @@ class SupervisorAgent:
         # Always check the local collection for relevant catalogue knowledge.
         knowledge = self.movie_agent.run(query)
 
-        # Current information is gathered for time-sensitive or external questions.
-        current_terms = [
-            "upcoming", "latest", "today", "this week", "news", "release date",
-            "trailer", "announced", "2026", "2027", "2028", "rating", "rated",
-            "score", "popular", "trending"
+        # Only role and text: saved audio bytes must not go into the prompt.
+        recent_history = [
+            {"role": m["role"], "content": m["content"]} for m in history[-8:]
         ]
-        needs_current = any(term in q for term in current_terms)
-        ratings = self.ratings_agent.run(query) if needs_current else {}
-        web = self.web_agent.run(query) if needs_current else {}
+
+        # Search TMDB and the web for every question.
+        title = self._find_title(query, recent_history)
+        ratings = self.ratings_agent.run(query, title=title)
+        web = self.web_agent.run(query)
 
         recommendation = self.recommendation_agent.run(
             query, knowledge=knowledge, ratings=ratings, web=web
@@ -60,7 +73,6 @@ class SupervisorAgent:
         }
         checked = self.fact_checker_agent.run(context)
 
-        recent_history = history[-8:]
         system = (
             "You are MediaMind, a helpful entertainment research assistant. "
             "Use the supplied research context as evidence. Clearly distinguish "
@@ -72,6 +84,7 @@ class SupervisorAgent:
         )
         prompt = (
             f"Conversation history:\n{recent_history}\n\n"
+            f"Today's date: {date.today()}\n\n"
             f"User question:\n{query}\n\n"
             f"Agent results and fact-checking instructions:\n{checked}\n\n"
             "Prepare the final answer. If a tool failed or an API key is missing, "
@@ -81,8 +94,8 @@ class SupervisorAgent:
         trace = {
             "Supervisor": "Completed routing and synthesis",
             "Movie Knowledge Agent": "Completed",
-            "Ratings Agent": "Completed" if ratings else "Skipped (not needed)",
-            "Web Research Agent": "Completed" if web else "Skipped (not needed)",
+            "Ratings Agent": ratings["data"].get("error", "Completed"),
+            "Web Research Agent": web["data"].get("error", "Completed"),
             "Recommendation Agent": "Prepared recommendation guidance",
             "Fact-checking Agent": "Prepared source and consistency checks"
         }
