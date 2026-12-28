@@ -40,7 +40,7 @@ def search_knowledge_base(query, top_k=5):
     terms = {t.lower() for t in re.findall(r"[A-Za-z0-9]+", query) if len(t) > 2}
     scored = []
     for filename, text in docs:
-        chunks = [c.strip() for c in re.split(r"\n{2,}", text) if c.strip()]
+        chunks = [text[i:i+1200] for i in range(0, len(text), 1000)]
         for chunk in chunks:
             words = {t.lower() for t in re.findall(r"[A-Za-z0-9]+", chunk) if len(t) > 2}
             score = len(terms & words)
