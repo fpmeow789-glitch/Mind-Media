@@ -1,6 +1,7 @@
 """Supervisor: routes a user request to specialist agents and synthesizes results."""
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from google import genai
 from google.genai import types
@@ -24,9 +25,9 @@ class SupervisorAgent:
         self.recommendation_agent = RecommendationAgent()
         self.fact_checker_agent = FactCheckerAgent()
 
-    def _generate(self, prompt, system_instruction):
+    def _generate(self, prompt, system_instruction, first_model=None):
         """Retry, then switch model, when Gemini is busy (503) or rate limited (429)."""
-        models = list(dict.fromkeys([self.model, *BACKUP_MODELS]))
+        models = list(dict.fromkeys([first_model or self.model, *BACKUP_MODELS]))
         last_error = None
         for model in models:
             for attempt in range(2):
@@ -59,6 +60,7 @@ class SupervisorAgent:
                 f"Conversation:\n{history[-4:]}\n\nQuestion: {query}",
                 "Reply with only the movie title, TV show title or person name "
                 "the question is about. If there is none, reply NONE.",
+                first_model=BACKUP_MODELS[0],  # a light model is enough here
             ).strip()
         except Exception:
             return query
@@ -77,10 +79,30 @@ class SupervisorAgent:
             {"role": m["role"], "content": m["content"]} for m in history[-8:]
         ]
 
-        # Search TMDB and the web for every question.
+        # Search TMDB and the web at the same time, and time each step.
+        start = time.perf_counter()
+
+        def log(step):
+            print(f"[MediaMind] {step}: {time.perf_counter() - start:.1f}s", flush=True)
+
+        log("started")
         title = self._find_title(query, recent_history)
-        ratings = self.ratings_agent.run(query, title=title)
-        web = self.web_agent.run(query)
+        log("name picked out")
+
+        def search_tmdb():
+            result = self.ratings_agent.run(query, title=title)
+            log("TMDB finished")
+            return result
+
+        def search_web():
+            result = self.web_agent.run(query)
+            log("web search finished")
+            return result
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            tmdb_job = pool.submit(search_tmdb)
+            web_job = pool.submit(search_web)
+            ratings, web = tmdb_job.result(), web_job.result()
 
         recommendation = self.recommendation_agent.run(
             query, knowledge=knowledge, ratings=ratings, web=web
@@ -111,6 +133,7 @@ class SupervisorAgent:
             "briefly disclose that limitation."
         )
         answer = self._generate(prompt, system)
+        log("answer written")
         trace = {
             "Supervisor": "Completed routing and synthesis",
             "Movie Knowledge Agent": "Completed",
