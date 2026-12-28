@@ -6,7 +6,7 @@ class WebSearchClient:
     def __init__(self, api_key=None):
         self.api_key = api_key or os.getenv("TAVILY_API_KEY", "")
 
-    def search(self, query, max_results=6, topic="general"):
+    def search(self, query, max_results=6,depth="basic",topic="general"):
         if not self.api_key:
             return {"error": "TAVILY_API_KEY is not configured.", "results": []}
         try:
