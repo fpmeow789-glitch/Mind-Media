@@ -11,9 +11,9 @@ load_dotenv()
 
 # Fallback chain: tries your requested model first, then lighter models
 FALLBACK_MODELS = [
-    "gemini-3.5-flash",
-    "gemini-3.6-flash-lite",
+    "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
+    "gemini-3.6-flash"
 ]
 
 def _get_model_chain(primary_model: str) -> list[str]:
@@ -56,26 +56,23 @@ def stream_reply(client, model, history, prompt):
     )
 
 def transcribe(client, model, audio: bytes):
-    """Transcribe audio with 503 retry and model fallback."""
+    """Transcribe audio with a light model first, switching at once if it is busy."""
+    start = time.perf_counter()
     last_error = None
-    for candidate_model in _get_model_chain(model):
-        for attempt in range(3):
-            try:
-                response = client.models.generate_content(
-                    model=candidate_model,
-                    contents=[
-                        "Transcribe exactly what is spoken. Return only the words.",
-                        types.Part.from_bytes(data=audio, mime_type="audio/wav"),
-                    ],
-                )
-                return (response.text or "").strip()
-            except Exception as e:
-                if _is_retryable_error(e):
-                    last_error = e
-                    wait_time = (2 ** attempt) + random.uniform(0, 1)
-                    time.sleep(wait_time)
-                else:
-                    raise e
-    raise RuntimeError(
-        f"Audio transcription failed because all models are overloaded. Last error: {last_error}"
-    )
+    for candidate_model in ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]:
+        try:
+            response = client.models.generate_content(
+                model=candidate_model,
+                contents=[
+                    "Transcribe exactly what is spoken. Return only the words.",
+                    types.Part.from_bytes(data=audio, mime_type="audio/wav"),
+                ],
+            )
+            seconds = time.perf_counter() - start
+            print(f"[MediaMind] voice recognised: {seconds:.1f}s", flush=True)
+            return (response.text or "").strip()
+        except Exception as e:
+            if not _is_retryable_error(e):
+                raise
+            last_error = e
+    raise RuntimeError(f"Audio transcription failed, models are busy. Last error: {last_error}")
