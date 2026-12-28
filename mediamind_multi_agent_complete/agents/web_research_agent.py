@@ -8,5 +8,5 @@ class WebResearchAgent:
         self.client = client or WebSearchClient()
 
     def run(self, query):
-        result = self.client.search(query, max_results=6, topic="news")
+        result = self.client.search(query, max_results=6, topic="general")
         return {"agent": self.name, "data": result}
