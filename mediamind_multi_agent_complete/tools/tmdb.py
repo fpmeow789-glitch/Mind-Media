@@ -33,11 +33,13 @@ class TMDBClient:
             "query": query, "region": region, "language": language,
             "include_adult": "false"
         })
+
     def search_multi(self, query, language="en-US"):
+        """Search movies, TV shows and people together."""
         return self._get("search/multi", {
-            "query": query, "language": language,
-            "include_adult": "false"
+            "query": query, "language": language, "include_adult": "false"
         })
+
     def upcoming_movies(self, region="IN", language="en-US", page=1):
         return self._get("movie/upcoming", {
             "region": region, "language": language, "page": page
